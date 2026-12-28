@@ -1,0 +1,26 @@
+# Gradle / Kotlin
+.gradle/
+build/
+*/build/
+.kotlin/
+local.properties
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.DS_Store
+
+# Android
+captures/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Secrets / local env
+.env
+.env.*
+*.pem
