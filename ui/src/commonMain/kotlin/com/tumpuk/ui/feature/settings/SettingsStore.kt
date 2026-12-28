@@ -29,6 +29,19 @@ interface PlatformActions {
    */
   fun loadImagePreview(relativePath: String): androidx.compose.ui.graphics.ImageBitmap?
 
+  /**
+   * Fetches the latest published release metadata (GitHub "latest release" JSON) or null when
+   * offline / rate limited. Must run off the main thread; the caller parses it with
+   * [com.tumpuk.core.domain.UpdateCheckParser].
+   */
+  suspend fun fetchLatestRelease(): String?
+
+  /** Opens the system share sheet with a managed file (by app-relative path). */
+  fun shareFile(relativePath: String, mimeType: String, title: String)
+
+  /** Opens a managed file in whatever external app handles its MIME type. */
+  fun openFile(relativePath: String, mimeType: String)
+
   /** Byte-size limit for a single attachment, enforced by the platform copy step too. */
   val maxAttachmentBytes: Long
 
@@ -39,6 +52,9 @@ interface PlatformActions {
       override fun copyToClipboard(text: String) = Unit
       override suspend fun pickFiles(): List<com.tumpuk.core.data.storage.AttachmentDraft> = emptyList()
       override fun loadImagePreview(relativePath: String): androidx.compose.ui.graphics.ImageBitmap? = null
+      override suspend fun fetchLatestRelease(): String? = null
+      override fun shareFile(relativePath: String, mimeType: String, title: String) = Unit
+      override fun openFile(relativePath: String, mimeType: String) = Unit
       override val maxAttachmentBytes: Long = 50L * 1024 * 1024
     }
   }

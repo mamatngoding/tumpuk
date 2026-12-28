@@ -1,5 +1,6 @@
 package com.tumpuk.ui.feature.editor
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -64,6 +65,7 @@ fun NoteEditorScreen(
   onClose: () -> Unit,
   onSaved: (String) -> Unit,
   onDeleted: () -> Unit,
+  onOpenAttachment: (path: String, fileName: String, mimeType: String) -> Unit = { _, _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
@@ -231,10 +233,11 @@ fun NoteEditorScreen(
             androidx.compose.foundation.Image(
               bitmap = preview,
               contentDescription = attachment.fileName,
-              contentScale = androidx.compose.ui.layout.ContentScale.Crop,
               modifier = Modifier
                 .size(48.dp)
-                .clip(androidx.compose.foundation.shape.RoundedCornerShape(com.tumpuk.ui.designsystem.Shapes.sm)),
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(com.tumpuk.ui.designsystem.Shapes.sm))
+                .clickable { onOpenAttachment(attachment.localPath, attachment.fileName, attachment.mimeType) },
+              contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             )
           } else {
             Icon(

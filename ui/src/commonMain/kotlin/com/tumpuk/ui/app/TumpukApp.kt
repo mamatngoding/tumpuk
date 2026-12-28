@@ -50,6 +50,7 @@ import com.tumpuk.ui.feature.search.SearchScreen
 import com.tumpuk.ui.feature.search.SearchViewModel
 import com.tumpuk.ui.feature.settings.BackupViewModel
 import com.tumpuk.ui.feature.settings.LocalPlatformActions
+import com.tumpuk.ui.feature.viewer.ImageViewerScreen
 import com.tumpuk.ui.feature.settings.SettingsScreen
 import com.tumpuk.ui.feature.settings.SettingsViewModel
 import com.tumpuk.ui.feature.tags.TagsScreen
@@ -72,6 +73,15 @@ object Routes {
   const val ARCHIVE = "archive"
   const val TRASH = "trash"
   const val ONBOARDING = "onboarding"
+
+  /** Full-screen attachment viewer: `viewer?path=<encoded>&name=<encoded>&mime=<encoded>`. */
+  const val VIEWER = "viewer?path={path}&name={name}&mime={mime}"
+
+  fun viewer(path: String, name: String, mime: String): String =
+    "viewer?path=${encode(path)}&name=${encode(name)}&mime=${encode(mime)}"
+
+  private fun encode(value: String): String =
+    kotlin.io.encoding.Base64.UrlSafe.encode(value.encodeToByteArray())
 
   fun editor(itemId: String? = null) =
     if (itemId == null) "editor" else "editor?itemId=$itemId"
@@ -265,6 +275,9 @@ fun TumpukApp(
                 popUpTo(Routes.EDITOR) { inclusive = true }
               }
             },
+            onOpenAttachment = { path, name, mime ->
+              navController.navigate(Routes.viewer(path, name, mime))
+            },
             onDeleted = {
               val id = viewModel.state.value.itemId
               if (id != null) {
@@ -298,6 +311,29 @@ fun TumpukApp(
           )
         }
 
+        composable(
+          route = Routes.VIEWER,
+          arguments = listOf(
+            androidx.navigation.navArgument("path") { defaultValue = "" },
+            androidx.navigation.navArgument("name") { defaultValue = "" },
+            androidx.navigation.navArgument("mime") { defaultValue = "" },
+          ),
+        ) { entry ->
+          val path = decodeArg(entry.arguments?.getString("path"))
+          val name = decodeArg(entry.arguments?.getString("name"))
+          val mime = decodeArg(entry.arguments?.getString("mime"))
+          val bitmap = remember(path) {
+            runCatching { platformActions.loadImagePreview(path) }.getOrNull()
+          }
+          ImageViewerScreen(
+            fileName = name.ifBlank { "Image" },
+            bitmap = bitmap,
+            onClose = { navController.popBackStack() },
+            onShare = { platformActions.shareFile(path, mime.ifBlank { "image/*" }, name) },
+            onOpenExternally = { platformActions.openFile(path, mime.ifBlank { "image/*" }) },
+          )
+        }
+
         composable(Routes.ONBOARDING) {
           OnboardingScreen(
             onStart = {
@@ -321,4 +357,12 @@ fun TumpukApp(
       }
     }
   }
+}
+
+/** Reverses [Routes.encode]: navigation arguments are base64url so paths and names stay safe. */
+private fun decodeArg(raw: String?): String {
+  if (raw.isNullOrBlank()) return ""
+  return runCatching {
+    kotlin.io.encoding.Base64.UrlSafe.decode(raw).decodeToString()
+  }.getOrDefault("")
 }

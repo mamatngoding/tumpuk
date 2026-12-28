@@ -127,6 +127,8 @@ A cloud sandbox works too (see `docs/decisions/0001-tech-stack.md` for the toolc
 - Inbox, Archive, Trash, Favorites views; favorite / archive / trash / restore / permanent delete.
 - Item editor with tags, collections, favorite, archive/trash/restore and link opening — reachable by tapping any row.
 - Attachments added from the editor (system multi-file picker); files picked before saving are staged and linked on save, removed files are deleted from storage.
+- Full-screen image viewer (pinch/double-tap zoom) and file sharing out through a scoped `FileProvider`.
+- Opt-in update check from Settings against the public GitHub releases feed; a build with a version suffix follows the pre-release channel.
 - Search over title, body and URL (case- and diacritic-insensitive) with type filters.
 - Tags and collections management; deleting either never deletes its items.
 - Android share target for `text/plain` and single/multiple files (`ACTION_SEND`,

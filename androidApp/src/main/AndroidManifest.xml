@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+  <!-- The update check is the only network call in the app, and only when the user taps it. -->
+  <uses-permission android:name="android.permission.INTERNET" />
+
   <application
     android:name=".TumpukApplication"
     android:allowBackup="false"
@@ -46,5 +49,20 @@
         <data android:mimeType="application/octet-stream" />
       </intent-filter>
     </activity>
+
+    <!--
+      Attachments live in app-private storage. Sharing or opening one hands out a content:// URI
+      through this provider with a temporary read grant, so no file path and no broad storage
+      permission is ever involved.
+    -->
+    <provider
+      android:name="androidx.core.content.FileProvider"
+      android:authorities="${applicationId}.fileprovider"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/file_paths" />
+    </provider>
   </application>
 </manifest>

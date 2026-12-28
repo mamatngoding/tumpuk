@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.core.content.FileProvider
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -21,7 +22,9 @@ import com.tumpuk.ui.designsystem.TumpukTheme
 import com.tumpuk.ui.feature.settings.ImportSource
 import com.tumpuk.ui.feature.settings.LocalPlatformActions
 import com.tumpuk.ui.feature.settings.PlatformActions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Single activity host.
@@ -205,6 +208,50 @@ class MainActivity : ComponentActivity() {
       }.getOrNull()
     }
 
+    override suspend fun fetchLatestRelease(): String? = withContext(Dispatchers.IO) {
+      runCatching {
+        val connection = (java.net.URL(LATEST_RELEASE_URL).openConnection() as java.net.HttpURLConnection)
+        try {
+          connection.requestMethod = "GET"
+          connection.connectTimeout = 8_000
+          connection.readTimeout = 8_000
+          connection.setRequestProperty("Accept", "application/vnd.github+json")
+          if (connection.responseCode !in 200..299) return@runCatching null
+          connection.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+          connection.disconnect()
+        }
+      }.getOrNull()
+    }
+
+    /**
+     * Shares a managed attachment. The file lives in app-private storage, so it is exposed through
+     * the app's FileProvider with a read-only, temporary grant — never by handing out a file path.
+     */
+    override fun shareFile(relativePath: String, mimeType: String, title: String) {
+      val file = java.io.File(app.attachmentStore.absolutePath(relativePath))
+      if (!file.isFile) return
+      val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+      val intent = Intent(Intent.ACTION_SEND).apply {
+        type = mimeType
+        putExtra(Intent.EXTRA_STREAM, uri)
+        if (title.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, title)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      startActivity(Intent.createChooser(intent, "Share file"))
+    }
+
+    override fun openFile(relativePath: String, mimeType: String) {
+      val file = java.io.File(app.attachmentStore.absolutePath(relativePath))
+      if (!file.isFile) return
+      val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+      val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, mimeType)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      runCatching { startActivity(intent) }
+    }
+
     override val maxAttachmentBytes: Long = 25L * 1024 * 1024
   }
 
@@ -219,4 +266,14 @@ class MainActivity : ComponentActivity() {
     contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)
       ?.use { cursor -> if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null }
   }.getOrNull()
+
+  companion object {
+    /**
+     * Public releases list; a public repository needs no token. The list endpoint is used instead of
+     * `/releases/latest` because GitHub's "latest" excludes pre-releases — with only an RC published
+     * it answers 404, which would look like a network error.
+     */
+    private const val LATEST_RELEASE_URL =
+      "https://api.github.com/repos/mamatngoding/tumpuk/releases?per_page=10"
+  }
 }

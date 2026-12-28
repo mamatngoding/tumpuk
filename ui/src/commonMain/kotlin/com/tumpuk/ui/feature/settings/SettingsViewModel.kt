@@ -23,6 +23,9 @@ data class SettingsUiState(
   val appVersion: String = "",
   val message: String? = null,
   val isBusy: Boolean = false,
+  /** Result of the manual "check for updates" action. */
+  val updateCheck: com.tumpuk.core.domain.UpdateCheck? = null,
+  val isCheckingUpdate: Boolean = false,
 )
 
 class SettingsViewModel(private val container: AppContainer) : ViewModel() {
@@ -100,6 +103,36 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
   }
 
   fun dismissMessage() = transient.update { it.copy(message = null) }
+
+  /**
+   * Asks GitHub for the newest published release and compares it with the running build. Opt-in
+   * only: Tumpuk makes no network calls on its own (PRD: offline-first, no account), so this runs
+   * when the user taps the row and never in the background.
+   */
+  fun checkForUpdates(platform: PlatformActions) {
+    if (transient.value.isCheckingUpdate) return
+    viewModelScope.launch {
+      transient.update { it.copy(isCheckingUpdate = true, updateCheck = null) }
+      val body = runCatching { platform.fetchLatestRelease() }.getOrNull()
+      val result = if (body == null) {
+        com.tumpuk.core.domain.UpdateCheck.Failed("Could not reach GitHub. Check your connection.")
+      } else {
+        com.tumpuk.core.domain.UpdateCheckParser.parse(
+          body = body,
+          currentVersion = container.appVersion,
+          // A build with a suffix (0.2.0-rc1) is on the pre-release channel and may see RCs.
+          channel = if (container.appVersion.contains('-')) {
+            com.tumpuk.core.domain.UpdateCheckParser.Channel.PRE_RELEASE
+          } else {
+            com.tumpuk.core.domain.UpdateCheckParser.Channel.STABLE
+          },
+        )
+      }
+      transient.update { it.copy(isCheckingUpdate = false, updateCheck = result) }
+    }
+  }
+
+  fun dismissUpdate() = transient.update { it.copy(updateCheck = null) }
 
   private fun AppContainer.storeTotalBytesFlow() = kotlinx.coroutines.flow.flow {
     emit(store.totalManagedBytes())

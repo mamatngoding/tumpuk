@@ -48,3 +48,16 @@ dependencies {
   add("kspAndroid", libs.androidx.room.compiler)
   add("kspJvm", libs.androidx.room.compiler)
 }
+
+/**
+ * JVM tests. `-Dtumpuk.live=true` (on the Gradle command line) enables the opt-in network test that
+ * checks the real GitHub release feed. Without this wiring the system property would only reach the
+ * Gradle daemon, not the test JVM, and the test would silently pass without doing anything.
+ */
+tasks.withType<Test>().configureEach {
+  systemProperty("tumpuk.live", System.getProperty("tumpuk.live") ?: "false")
+  testLogging {
+    events("failed")
+    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+  }
+}

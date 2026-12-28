@@ -50,6 +50,7 @@ fun SettingsScreen(
   onOpenArchive: () -> Unit,
   onOpenTrash: () -> Unit,
   onOpenOnboarding: () -> Unit,
+  platformActions: PlatformActions = LocalPlatformActions.current,
   modifier: Modifier = Modifier,
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
@@ -223,6 +224,37 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
           TextButton(onClick = onOpenOnboarding) { Text("How Tumpuk works") }
+          TextButton(
+            onClick = { viewModel.checkForUpdates(platformActions) },
+            enabled = !state.isCheckingUpdate,
+          ) {
+            Text(if (state.isCheckingUpdate) "Checking…" else "Check for updates")
+          }
+          val update = state.updateCheck
+          if (update != null) {
+            Text(
+              text = when (update) {
+                is com.tumpuk.core.domain.UpdateCheck.Available ->
+                  "Version ${update.info.version} is available" +
+                    if (update.info.isPreRelease) " (pre-release)" else ""
+                com.tumpuk.core.domain.UpdateCheck.UpToDate -> "You are on the latest version"
+                is com.tumpuk.core.domain.UpdateCheck.Failed -> update.message
+              },
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (update is com.tumpuk.core.domain.UpdateCheck.Available) {
+              Row {
+                TextButton(onClick = { platformActions.openUrl(update.info.releaseUrl) }) {
+                  Text("Open release")
+                }
+                val download = update.info.downloadUrl
+                if (download != null) {
+                  TextButton(onClick = { platformActions.openUrl(download) }) { Text("Download APK") }
+                }
+              }
+            }
+          }
         }
       }
     }

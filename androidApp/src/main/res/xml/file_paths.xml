@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Only the attachments directory is exposed, and only read-only through a granted URI. Everything
+  else in filesDir (the database, preferences) stays unreachable from outside the app.
+-->
+<paths>
+  <files-path
+    name="attachments"
+    path="attachments/" />
+</paths>
