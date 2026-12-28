@@ -142,6 +142,51 @@ A cloud sandbox works too (see `docs/decisions/0001-tech-stack.md` for the toolc
 - Compose UI tests (behaviour is covered by `core` unit tests and manual emulator runs).
 - Database migrations beyond schema v1 (no schema change has shipped yet).
 
+## Releasing
+
+Versions live in git tags (`v*`), never in a file. The release workflow computes the next SemVer,
+builds a signed APK, tags the commit, and publishes a GitHub Release with `Tumpuk-<version>.apk`.
+
+### From GitHub (recommended)
+
+1. Actions → **Release** → Run workflow.
+2. Pick `patch` / `minor` / `major`, or `custom` with an exact version (`0.2.0`, `0.2.0-rc1`).
+3. Tick *Mark as a pre-release* for a release candidate; check *Build and test only* for a dry run.
+
+Pushing a tag does the same:
+
+```bash
+git tag -a v0.2.0 -m "Tumpuk 0.2.0" && git push origin v0.2.0   # stable
+git tag -a v0.3.0-rc1 -m "Tumpuk 0.3.0-rc1" && git push origin v0.3.0-rc1  # pre-release
+```
+
+A tag with a suffix (`-rc1`, `-beta2`) is published as a pre-release automatically and is not marked
+"latest", so stable users never get an RC by accident.
+
+### From the laptop
+
+```bash
+export TUMPUK_KEYSTORE=~/.tumpuk/tumpuk-release.jks
+export TUMPUK_KEYSTORE_PASSWORD=$(cat ~/.tumpuk/keystore-password.txt)
+scripts/release.sh minor                 # tests + signed APK in dist/
+scripts/release.sh custom 0.2.0-rc1
+```
+
+The script refuses to reuse an existing tag and prints the `git tag` command instead of running it.
+
+### Version numbers
+
+`versionCode = major * 1000000 + minor * 1000 + patch`, so `0.2.0` → 2000 and `1.0.0` → 1000000.
+A pre-release shares its base number (`0.2.0-rc1` → 2000); publish the final `0.2.0` only after the
+RC, since Android cannot reinstall an APK with an equal or lower versionCode.
+
+### Signing
+
+Release builds **fail loudly** without a keystore — never a debug-signed release. The key must stay
+the same forever: a different certificate breaks in-place updates. Secrets
+(`TUMPUK_KEYSTORE_BASE64`, `TUMPUK_KEYSTORE_PASSWORD`, `TUMPUK_KEY_ALIAS`) are documented in
+`androidApp/KEYSTORE.md`. The keystore itself is gitignored; keep an offline copy.
+
 ## Privacy
 
 Tumpuk is designed around local storage and user control. The intended core experience does not require an account or remote service. Attachments should be stored in app-private storage, and Android sharing should use the system's scoped URI access rather than broad storage access where possible.

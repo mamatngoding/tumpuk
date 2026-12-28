@@ -1,0 +1,238 @@
+name: Release
+
+# Three ways to release:
+#   1. Actions → Release → Run workflow: pick patch/minor/major/custom, optional pre-release.
+#   2. Push a tag `v1.2.3` (or `v1.2.3-rc1`): builds exactly that version.
+#   3. Push to the `release` branch: same as a manual minor bump (kept for scripts).
+#
+# The workflow bumps nothing in the repository: the version is computed from the newest v* tag,
+# passed to Gradle through VERSION_NAME/VERSION_CODE, tagged on the commit, and attached to a
+# GitHub Release as Tumpuk-<version>.apk.
+on:
+  push:
+    branches: [release]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      bump_type:
+        description: "SemVer bump (patch = fix, minor = feature, major = breaking)"
+        required: true
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+          - custom
+      custom_version:
+        description: "Exact version when bump_type = custom (X.Y.Z or X.Y.Z-rc1)"
+        required: false
+        type: string
+        default: ""
+      prerelease:
+        description: "Mark the GitHub Release as a pre-release"
+        required: false
+        type: boolean
+        default: false
+      dry_run:
+        description: "Build and test only — no tag, no release"
+        required: false
+        type: boolean
+        default: false
+      notes:
+        description: "Release notes (markdown). Empty = auto-generated from commits"
+        required: false
+        type: string
+        default: ""
+
+permissions: {}
+
+# One release at a time: two runs must never compute the same next version.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    outputs:
+      version_name: ${{ steps.version.outputs.version_name }}
+      tag_name: ${{ steps.version.outputs.tag_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags are needed to compute the next version
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-37.0 build-tools;37.0.0 platform-tools"
+
+      # ---- Version ----------------------------------------------------------------
+      - name: Compute version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          BUMP_TYPE: ${{ inputs.bump_type }}
+          CUSTOM_VERSION: ${{ inputs.custom_version }}
+          PRERELEASE_INPUT: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          VERSION=""
+          TAG=""
+          PRERELEASE="$PRERELEASE_INPUT"
+
+          if [[ "$REF_TYPE" == "tag" ]]; then
+            TAG="$REF_NAME"
+            VERSION="${TAG#v}"
+            echo "Triggered by tag push: $TAG"
+            # A tag with a suffix (v1.2.3-rc1) is a pre-release by convention.
+            if [[ "$VERSION" == *-* ]]; then PRERELEASE="true"; fi
+          else
+            BUMP="${BUMP_TYPE:-patch}"
+            [[ "$EVENT_NAME" == "push" ]] && BUMP="minor" # release branch push = minor bump
+            LATEST=$(git tag -l 'v*.*.*' | sort -V -r | head -n 1)
+            [[ -z "$LATEST" ]] && LATEST="v0.0.0"
+            echo "Latest tag: $LATEST"
+            CLEAN="${LATEST#v}"
+            # Strip a pre-release suffix before splitting so v1.2.3-rc1 bumps from 1.2.3.
+            CORE="${CLEAN%%-*}"
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$CORE"
+            MAJOR="${MAJOR:-0}"; MINOR="${MINOR:-0}"; PATCH="${PATCH:-0}"
+            case "$BUMP" in
+              patch) PATCH=$((PATCH + 1)) ;;
+              minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+              major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+              custom)
+                CUSTOM="${CUSTOM_VERSION#v}"
+                if [[ ! "$CUSTOM" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+                  echo "::error::custom_version must look like 1.2.3 or 1.2.3-rc1 (got '$CUSTOM_VERSION')"
+                  exit 1
+                fi
+                VERSION="$CUSTOM"
+                ;;
+              *) echo "::error::unknown bump_type '$BUMP'"; exit 1 ;;
+            esac
+            if [[ "$BUMP" != "custom" ]]; then VERSION="${MAJOR}.${MINOR}.${PATCH}"; fi
+            if [[ "$VERSION" == *-* ]]; then PRERELEASE="true"; fi
+            TAG="v${VERSION}"
+          fi
+
+          # versionCode is monotonic and derived from SemVer: major*1_000_000 + minor*1_000 + patch.
+          # Pre-release suffix is ignored so 0.2.0-rc1 and 0.2.0 do not collide (rc is a separate tag).
+          CORE="${VERSION%%-*}"
+          IFS='.' read -r V_MAJOR V_MINOR V_PATCH <<< "$CORE"
+          CODE=$(( V_MAJOR * 1000000 + V_MINOR * 1000 + V_PATCH ))
+
+          echo "Version: $VERSION (code $CODE), tag: $TAG, prerelease: $PRERELEASE"
+          {
+            echo "version_name=$VERSION"
+            echo "version_code=$CODE"
+            echo "tag_name=$TAG"
+            echo "prerelease=$PRERELEASE"
+          } >> "$GITHUB_OUTPUT"
+
+      # ---- Signing ----------------------------------------------------------------
+      - name: Decode release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.TUMPUK_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.TUMPUK_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${KEYSTORE_BASE64:-}" || -z "${KEYSTORE_PASSWORD:-}" ]]; then
+            echo "::error::Release signing secrets are missing. Add TUMPUK_KEYSTORE_BASE64 and TUMPUK_KEYSTORE_PASSWORD (see androidApp/KEYSTORE.md)."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "TUMPUK_KEYSTORE=$RUNNER_TEMP/release.jks"
+            echo "TUMPUK_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      # ---- Build ------------------------------------------------------------------
+      - name: Unit tests
+        run: ./gradlew :core:jvmTest --stacktrace
+
+      - name: Assemble release APK
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          TUMPUK_KEY_ALIAS: ${{ secrets.TUMPUK_KEY_ALIAS }}
+          TUMPUK_KEY_PASSWORD: ${{ secrets.TUMPUK_KEY_PASSWORD }}
+        run: ./gradlew :androidApp:assembleRelease --stacktrace
+
+      - name: Rename APK
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          APK=$(find androidApp/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -1)
+          test -n "$APK"
+          cp "$APK" "dist/Tumpuk-${VERSION_NAME}.apk"
+          ls -la dist
+
+      - name: Verify APK is signed and installable
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          APK=$(find dist -name '*.apk' | head -1)
+          "$APKSIGNER" verify --print-certs "$APK" | tee "$RUNNER_TEMP/apksigner.txt"
+          grep -q "certificate SHA-256 digest" "$RUNNER_TEMP/apksigner.txt"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tumpuk-${{ steps.version.outputs.version_name }}
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      # ---- Tag + GitHub Release ---------------------------------------------------
+      - name: Create and push tag
+        if: ${{ !inputs.dry_run && github.ref_type != 'tag' }}
+        env:
+          TAG: ${{ steps.version.outputs.tag_name }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists."
+          else
+            git tag -a "$TAG" -m "Tumpuk $VERSION_NAME"
+            git push origin "$TAG"
+          fi
+
+      - name: Publish GitHub Release
+        if: ${{ !inputs.dry_run }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag_name }}
+          name: Tumpuk ${{ steps.version.outputs.version_name }}
+          target_commitish: ${{ github.sha }}
+          files: dist/*.apk
+          body: ${{ inputs.notes }}
+          generate_release_notes: ${{ inputs.notes == '' }}
+          prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
+          make_latest: ${{ steps.version.outputs.prerelease != 'true' }}
+          fail_on_unmatched_files: true
