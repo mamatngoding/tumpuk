@@ -13,7 +13,9 @@ import com.tumpuk.core.model.Tag
 import com.tumpuk.core.model.UrlNormalizer
 import com.tumpuk.ui.core.AppContainer
 import com.tumpuk.ui.feature.settings.PlatformActions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,7 +61,23 @@ data class NoteEditorUiState(
   val isPicking: Boolean = false,
   val attachmentNotice: String? = null,
   val attachmentNoticeIsError: Boolean = false,
+  /** Values the form was loaded with; used to detect edits that would be lost on close. */
+  val baselineTitle: String = "",
+  val baselineUrl: String = "",
+  val baselineText: String = "",
+  /** True while the "discard changes?" dialog is showing. */
+  val confirmingDiscard: Boolean = false,
+  /** Decoded inline previews keyed by attachment local path; null means "not decodable". */
+  val previews: Map<String, androidx.compose.ui.graphics.ImageBitmap?> = emptyMap(),
 ) {
+  /** True when closing now would throw away something the user typed or picked. */
+  val hasUnsavedChanges: Boolean
+    get() = if (isNew) {
+      hasAnyContent
+    } else {
+      title != baselineTitle || url != baselineUrl || text != baselineText || stagedAttachments.isNotEmpty()
+    }
+
   val hasAnyContent: Boolean
     get() = title.isNotBlank() || url.isNotBlank() || text.isNotBlank() || attachments.isNotEmpty()
 
@@ -71,11 +89,18 @@ data class NoteEditorUiState(
   /** Mirrors [com.tumpuk.core.model.ItemType.derive]: text or a link wins over attachments. */
   val derivedTypeLabel: String
     get() = when {
-      text.isNotBlank() -> "Note"
-      url.isNotBlank() && allAttachments.isEmpty() -> "Link"
-      allAttachments.any { it.mimeType.startsWith("image/") } -> "Image"
-      allAttachments.isNotEmpty() -> "File"
-      else -> "Note"
+      text.isNotBlank() -> "note"
+      url.isNotBlank() && allAttachments.isEmpty() -> "link"
+      allAttachments.any { it.mimeType.startsWith("image/") } -> "image"
+      allAttachments.isNotEmpty() -> "file"
+      else -> "note"
+    }
+
+  /** Sentence-case label with the right article, for the "Saved as …" hint. */
+  val derivedTypeHint: String
+    get() = when (derivedTypeLabel) {
+      "image" -> "Saved as an image"
+      else -> "Saved as a ${derivedTypeLabel}"
     }
 
   val tagChoices: List<TagChoice>
@@ -150,6 +175,9 @@ class NoteEditorViewModel(
               isArchived = item.archivedAt != null,
               isTrashed = item.trashed(),
               attachments = item.attachments,
+              baselineTitle = item.title,
+              baselineUrl = item.url.orEmpty(),
+              baselineText = item.content.orEmpty(),
             )
           }
         }
@@ -259,7 +287,16 @@ class NoteEditorViewModel(
         }
         container.tags.setTags(id, current.selectedTagIds)
         syncCollections(id, current.collectionIds)
-        internal.update { it.copy(isSaving = false, message = "Changes saved", closesAfterSave = true) }
+        internal.update {
+          it.copy(
+            isSaving = false,
+            message = "Changes saved",
+            closesAfterSave = true,
+            baselineTitle = it.title.trim(),
+            baselineUrl = rawUrl,
+            baselineText = it.text.trim(),
+          )
+        }
       }
     }
   }
@@ -271,6 +308,15 @@ class NoteEditorViewModel(
   }
 
   fun consumeSaved() = internal.update { it.copy(savedItemId = null) }
+
+  /** Asks for confirmation before throwing away edits. Returns false when there is nothing to lose. */
+  fun requestClose(): Boolean {
+    if (!internal.value.hasUnsavedChanges) return false
+    internal.update { it.copy(confirmingDiscard = true) }
+    return true
+  }
+
+  fun cancelDiscard() = internal.update { it.copy(confirmingDiscard = false) }
 
   /**
    * Opens the system picker, copies the chosen files into managed storage, and either links them to
@@ -339,6 +385,24 @@ class NoteEditorViewModel(
           attachmentNoticeIsError = !ok,
         )
       }
+    }
+  }
+
+  /**
+   * Decodes image attachments for inline display. Runs off the main thread through the platform
+   * hook, which is required to downsample; failures are cached as null so we never retry in a loop.
+   */
+  fun loadPreviews(platform: PlatformActions) {
+    val missing = internal.value.allAttachments
+      .filter { it.mimeType.startsWith("image/") }
+      .map { it.localPath }
+      .filterNot { internal.value.previews.containsKey(it) }
+    if (missing.isEmpty()) return
+    viewModelScope.launch {
+      val decoded = withContext(Dispatchers.Default) {
+        missing.associateWith { path -> runCatching { platform.loadImagePreview(path) }.getOrNull() }
+      }
+      internal.update { it.copy(previews = it.previews + decoded) }
     }
   }
 

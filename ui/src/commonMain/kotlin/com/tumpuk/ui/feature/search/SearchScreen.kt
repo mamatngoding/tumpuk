@@ -4,7 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -76,7 +78,10 @@ fun SearchScreen(
   ) { padding ->
     Column(Modifier.fillMaxSize().padding(padding)) {
       Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.xs),
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState())
+          .padding(horizontal = Spacing.lg, vertical = Spacing.xs),
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
       ) {
         FilterChip(
@@ -94,6 +99,26 @@ fun SearchScreen(
           onClick = { viewModel.toggleType(ItemType.IMAGE) },
           label = { Text("Images") },
         )
+        if (state.tags.isNotEmpty()) {
+          Text("Tags", style = MaterialTheme.typography.labelMedium)
+          state.tags.forEach { tag ->
+            FilterChip(
+              selected = tag.id in state.selectedTags,
+              onClick = { viewModel.toggleTag(tag.id) },
+              label = { Text("#${tag.name}") },
+            )
+          }
+        }
+        if (state.collections.isNotEmpty()) {
+          Text("Collections", style = MaterialTheme.typography.labelMedium)
+          state.collections.forEach { collection ->
+            FilterChip(
+              selected = collection.id in state.selectedCollections,
+              onClick = { viewModel.toggleCollection(collection.id) },
+              label = { Text(collection.name) },
+            )
+          }
+        }
         if (state.activeFilterCount > 0) {
           TextButton(onClick = viewModel::clearFilters) { Text("Clear") }
         }

@@ -22,6 +22,13 @@ interface PlatformActions {
    */
   suspend fun pickFiles(): List<com.tumpuk.core.data.storage.AttachmentDraft>
 
+  /**
+   * Decodes a managed image (by its app-relative path) into a small bitmap for inline preview, or
+   * null when the file is missing or not decodable. Implementations must downsample: an attachment
+   * can be a 20 MB photo.
+   */
+  fun loadImagePreview(relativePath: String): androidx.compose.ui.graphics.ImageBitmap?
+
   /** Byte-size limit for a single attachment, enforced by the platform copy step too. */
   val maxAttachmentBytes: Long
 
@@ -31,6 +38,7 @@ interface PlatformActions {
       override fun shareText(text: String, subject: String?) = Unit
       override fun copyToClipboard(text: String) = Unit
       override suspend fun pickFiles(): List<com.tumpuk.core.data.storage.AttachmentDraft> = emptyList()
+      override fun loadImagePreview(relativePath: String): androidx.compose.ui.graphics.ImageBitmap? = null
       override val maxAttachmentBytes: Long = 50L * 1024 * 1024
     }
   }

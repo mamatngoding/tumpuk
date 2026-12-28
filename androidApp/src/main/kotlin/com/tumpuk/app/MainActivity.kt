@@ -2,12 +2,15 @@ package com.tumpuk.app
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -186,6 +189,21 @@ class MainActivity : ComponentActivity() {
           continuation.resumeWith(Result.success(emptyList()))
         }
       }
+
+    override fun loadImagePreview(relativePath: String): ImageBitmap? {
+      val file = java.io.File(app.attachmentStore.absolutePath(relativePath))
+      if (!file.isFile) return null
+      return runCatching {
+        // Decode bounds first, then sample down to ~512 px so a 20 MB photo stays cheap.
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val longest = maxOf(bounds.outWidth, bounds.outHeight)
+        var sample = 1
+        while (longest / sample > 512) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
+      }.getOrNull()
+    }
 
     override val maxAttachmentBytes: Long = 25L * 1024 * 1024
   }

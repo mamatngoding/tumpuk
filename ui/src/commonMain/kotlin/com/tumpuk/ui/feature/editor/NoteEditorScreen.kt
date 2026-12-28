@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -69,10 +71,17 @@ fun NoteEditorScreen(
   val platformActions = LocalPlatformActions.current
   var tagsExpanded by remember { mutableStateOf(false) }
 
-  // System back closes the editor the same way the X button does, so staged files are not orphaned.
-  BackHandler(enabled = true) {
-    viewModel.discardStagedAttachments()
-    onClose()
+  // Closing (X or system back) never throws away typed text without asking first.
+  val attemptClose: () -> Unit = {
+    if (!viewModel.requestClose()) {
+      viewModel.discardStagedAttachments()
+      onClose()
+    }
+  }
+  BackHandler(enabled = true) { attemptClose() }
+
+  LaunchedEffect(state.allAttachments) {
+    viewModel.loadPreviews(platformActions)
   }
 
   LaunchedEffect(state.savedItemId) {
@@ -96,11 +105,7 @@ fun NoteEditorScreen(
       TopAppBar(
         title = { Text(if (state.isNew) "New note" else "Edit note") },
         navigationIcon = {
-          IconButton(onClick = {
-            // Files staged for an unsaved note would otherwise stay in storage forever.
-            viewModel.discardStagedAttachments()
-            onClose()
-          }) {
+          IconButton(onClick = attemptClose) {
             Icon(TumpukIcons.Close, contentDescription = "Close without saving")
           }
         },
@@ -198,7 +203,7 @@ fun NoteEditorScreen(
 
       if (state.isNew) {
         Text(
-          text = "Saved as a ${state.derivedTypeLabel.lowercase()}",
+          text = state.derivedTypeHint,
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -221,10 +226,22 @@ fun NoteEditorScreen(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
-          Icon(
-            if (attachment.mimeType.startsWith("image/")) TumpukIcons.Image else TumpukIcons.File,
-            contentDescription = null,
-          )
+          val preview = state.previews[attachment.localPath]
+          if (preview != null) {
+            androidx.compose.foundation.Image(
+              bitmap = preview,
+              contentDescription = attachment.fileName,
+              contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+              modifier = Modifier
+                .size(48.dp)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(com.tumpuk.ui.designsystem.Shapes.sm)),
+            )
+          } else {
+            Icon(
+              if (attachment.mimeType.startsWith("image/")) TumpukIcons.Image else TumpukIcons.File,
+              contentDescription = null,
+            )
+          }
           Column(Modifier.weight(1f)) {
             Text(attachment.fileName, style = MaterialTheme.typography.bodyMedium)
             Text(
@@ -329,5 +346,23 @@ fun NoteEditorScreen(
 
       Spacer(Modifier.padding(bottom = Spacing.xxxl))
     }
+  }
+
+  if (state.confirmingDiscard) {
+    androidx.compose.material3.AlertDialog(
+      onDismissRequest = viewModel::cancelDiscard,
+      title = { Text("Discard changes?") },
+      text = { Text("Your edits to this note have not been saved.") },
+      confirmButton = {
+        TextButton(onClick = {
+          viewModel.cancelDiscard()
+          viewModel.discardStagedAttachments()
+          onClose()
+        }) { Text("Discard") }
+      },
+      dismissButton = {
+        TextButton(onClick = viewModel::cancelDiscard) { Text("Keep editing") }
+      },
+    )
   }
 }
