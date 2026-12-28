@@ -176,8 +176,15 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           TUMPUK_KEY_ALIAS: ${{ secrets.TUMPUK_KEY_ALIAS }}
-          TUMPUK_KEY_PASSWORD: ${{ secrets.TUMPUK_KEY_PASSWORD }}
-        run: ./gradlew :androidApp:assembleRelease --stacktrace
+          # Optional secret: an unset one arrives as "", which Gradle treats as "use the store
+          # password" — so it is only exported when it actually has a value.
+          KEY_PASSWORD_OPTIONAL: ${{ secrets.TUMPUK_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${KEY_PASSWORD_OPTIONAL:-}" ]]; then
+            echo "TUMPUK_KEY_PASSWORD=$KEY_PASSWORD_OPTIONAL" >> "$GITHUB_ENV"
+          fi
+          ./gradlew :androidApp:assembleRelease --stacktrace
 
       - name: Rename APK
         env:

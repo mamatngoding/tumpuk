@@ -24,10 +24,14 @@ val releaseVersionCode: Int = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
 
 // Names are prefixed so they cannot be shadowed by the SigningConfig properties of the same name
 // inside `signingConfigs.create { ... }` — `keyPassword = keyPassword` silently assigns null.
-val releaseKeystorePath: String? = System.getenv("TUMPUK_KEYSTORE")
-val releaseStorePassword: String? = System.getenv("TUMPUK_KEYSTORE_PASSWORD")
-val releaseKeyAlias: String = System.getenv("TUMPUK_KEY_ALIAS") ?: "tumpuk"
-val releaseKeyPassword: String = System.getenv("TUMPUK_KEY_PASSWORD") ?: releaseStorePassword.orEmpty()
+val releaseKeystorePath: String? = System.getenv("TUMPUK_KEYSTORE")?.takeIf { it.isNotBlank() }
+val releaseStorePassword: String? = System.getenv("TUMPUK_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val releaseKeyAlias: String =
+  System.getenv("TUMPUK_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "tumpuk"
+// `?: fallback` is not enough: an env var set to an empty string (a workflow input bound to a
+// missing secret) returns "" rather than null, and an empty key password fails PKCS12 decryption.
+val releaseKeyPassword: String =
+  System.getenv("TUMPUK_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: releaseStorePassword.orEmpty()
 
 val buildingRelease = gradle.startParameter.taskNames.any { it.substringAfterLast(':').endsWith("Release") }
 val hasSigningConfig = !releaseKeystorePath.isNullOrBlank() && !releaseStorePassword.isNullOrBlank()
